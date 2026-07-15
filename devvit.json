@@ -1,0 +1,62 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "whispers-of-manor",
+  "post": {
+    "dir": "dist/client",
+    "entrypoints": {
+      "default": {
+        "inline": true,
+        "entry": "splash.html"
+      },
+      "game": {
+        "entry": "game.html"
+      }
+    }
+  },
+  "server": {
+    "dir": "dist/server",
+    "entry": "index.cjs"
+  },
+  "permissions": {
+    "redis": true,
+    "reddit": {
+      "enable": true,
+      "scope": "user",
+      "asUser": ["SUBMIT_COMMENT"]
+    }
+  },
+  "menu": {
+    "items": [
+      {
+        "label": "Open the Manor",
+        "description": "Create a new Whispers of the Manor game post",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/open-the-manor"
+      }
+    ]
+  },
+  "scheduler": {
+    "tasks": {
+      "cycle-tick": {
+        "endpoint": "/internal/scheduler/cycle-tick"
+      }
+    }
+  },
+  "triggers": {
+    "onAppInstall": "/internal/triggers/on-app-install"
+  },
+  "settings": {
+    "subreddit": {
+      "cycleMinutes": {
+        "type": "number",
+        "label": "Cycle length (minutes)",
+        "helpText": "How long each phase lasts. Presets: 15 (demo pace), 1440 (24h community campaign). Leave blank for the app default of 15."
+      }
+    }
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch"
+  }
+}
