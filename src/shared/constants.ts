@@ -21,7 +21,10 @@ import type { ActionType, Phase, Role, Room } from './types';
  * value when it is unset. This is the single place the number 15 appears —
  * deliberately not duplicated as a `defaultValue` in devvit.json.
  */
-export const CYCLE_MS = 15 * 60 * 1000;
+// DEMO NOTE: temporarily 1 minute so a full game records in a short video.
+// Restore to `15 * 60 * 1000` for release (or just set the `cycleMinutes` mod
+// setting per subreddit — that overrides this without a code change).
+export const CYCLE_MS = 1 * 60 * 1000;
 
 /** Name of the per-subreddit app setting declared in devvit.json. */
 export const CYCLE_MINUTES_SETTING = 'cycleMinutes';

@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "whispers-of-manor",
+  "name": "whispersofthemanor",
   "post": {
     "dir": "dist/client",
     "entrypoints": {
@@ -22,7 +22,9 @@
     "reddit": {
       "enable": true,
       "scope": "user",
-      "asUser": ["SUBMIT_COMMENT"]
+      "asUser": [
+        "SUBMIT_COMMENT"
+      ]
     }
   },
   "menu": {
@@ -33,6 +35,13 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/open-the-manor"
+      },
+      {
+        "label": "Restart the Manor (new match)",
+        "description": "Deal a fresh Whispers match on this post",
+        "location": "post",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/restart-manor"
       }
     ]
   },
@@ -58,5 +67,8 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch"
+  },
+  "dev": {
+    "subreddit": "whispersofthemano_dev"
   }
 }

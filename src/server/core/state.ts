@@ -465,3 +465,32 @@ export async function getLastMatch(): Promise<LastMatchSnapshot | null> {
   if (raw === undefined) return null;
   return JSON.parse(raw) as LastMatchSnapshot;
 }
+
+// ---------------------------------------------------------------------------
+// New match on the same post (auto-restart)
+// ---------------------------------------------------------------------------
+
+/**
+ * Wipes every per-match key and begins a fresh NIGHT 1 with the given re-dealt
+ * roster, so a finished post keeps playing instead of dying at the reveal.
+ *
+ * This deliberately bypasses `setState`'s ENDED-immutability guard: the guard
+ * protects a *running* match from illegal writes, but a reset is a NEW match on
+ * the same post, which is the one legitimate way out of ENDED. The last match's
+ * snapshot (LAST_MATCH_KEY) is untouched, so "spectate the last match" still works.
+ */
+export async function resetForNewMatch(
+  postId: string,
+  dealtPlayers: readonly Player[],
+  phaseEndsAt: number,
+  maxCycles: number
+): Promise<void> {
+  const keys = [reportsKey(postId), cluesKey(postId), narrationsKey(postId), locksKey(postId)];
+  for (let c = 1; c <= maxCycles; c++) keys.push(actionsKey(postId, c), votesKey(postId, c));
+  await redis.del(...keys);
+
+  await updatePlayers(postId, dealtPlayers);
+  const next = parseGameState({ postId, phase: 'NIGHT', cycle: 1, maxCycles, phaseEndsAt });
+  await redis.set(stateKey(postId), JSON.stringify(next));
+  console.log(`[manor:${postId}] NEW MATCH begins on the same post; night 1`);
+}

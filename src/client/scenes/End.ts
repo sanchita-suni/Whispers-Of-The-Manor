@@ -8,10 +8,13 @@
 import * as Phaser from 'phaser';
 
 import type { RedactedState } from '../../shared/api';
+import { POLL_MS } from '../../shared/constants';
+import { fetchState } from '../net';
 import { COLORS, body, heading, label, ornateFrame, smallCaps, vignette } from '../theme';
 
 export class End extends Phaser.Scene {
   private state!: RedactedState;
+  private pollTimer?: ReturnType<typeof setInterval>;
 
   constructor() {
     super('End');
@@ -30,6 +33,22 @@ export class End extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(COLORS.ground);
     this.cameras.main.fadeIn(800, 0, 0, 0);
     ornateFrame(this.add.graphics(), 12, 12, w - 24, h - 24);
+
+    // The post auto-restarts after the reveal lingers. Watch for the fresh
+    // match and slip back into the manor when it deals — seamlessly continuous.
+    this.pollTimer = setInterval(() => {
+      fetchState()
+        .then((s) => {
+          if (s.phase !== 'ENDED') {
+            if (this.pollTimer) clearInterval(this.pollTimer);
+            this.scene.start('Manor', { state: s });
+          }
+        })
+        .catch(() => {});
+    }, POLL_MS);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      if (this.pollTimer) clearInterval(this.pollTimer);
+    });
 
     if (!reveal) {
       this.add
@@ -176,9 +195,15 @@ export class End extends Phaser.Scene {
     }
 
     this.add
-      .text(w / 2, h - 40, smallCaps('the full record is posted in the comments below'), label(11, COLORS.wineCss))
+      .text(w / 2, h - 44, smallCaps('the full record is posted in the comments below'), label(11, COLORS.wineCss))
       .setOrigin(0.5)
       .setAlpha(0.9);
+
+    const reopen = this.add
+      .text(w / 2, h - 26, smallCaps('the manor will reopen shortly — a new match is dealt'), label(10, COLORS.emberCss))
+      .setOrigin(0.5)
+      .setAlpha(0);
+    this.tweens.add({ targets: reopen, alpha: 0.9, duration: 1200, delay: 2500 });
 
     vignette(this, w, h);
   }

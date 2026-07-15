@@ -107,7 +107,10 @@ export function parseReport(raw: unknown): Report {
   if (!isNonEmptyString(o.userId)) fail('Report.userId must be a non-empty string');
   if (!isRoom(o.claimedRoom)) fail(`Report.claimedRoom invalid for ${o.userId}`);
   if (!isRoom(o.trueRoom)) fail(`Report.trueRoom invalid for ${o.userId}`);
-  if (!isNonEmptyString(o.commentId)) fail(`Report.commentId missing for ${o.userId}`);
+  // Empty commentId is allowed: NPC testimony is batched into a shared dawn
+  // comment, so those rows carry no individual comment to cite. Player reports
+  // always carry a real id.
+  if (typeof o.commentId !== 'string') fail(`Report.commentId must be a string for ${o.userId}`);
   if (!isCycle(o.cycle)) fail(`Report.cycle invalid for ${o.userId}`);
   if (typeof o.filedAt !== 'number' || !Number.isFinite(o.filedAt) || o.filedAt < 0) {
     fail(`Report.filedAt must be an epoch-ms number for ${o.userId}`);
@@ -164,7 +167,8 @@ export function parseGameState(raw: unknown): GameState {
   if (!isPhase(o.phase)) fail(`GameState.phase invalid: ${String(o.phase)}`);
   if (!isCycle(o.cycle)) fail('GameState.cycle must be a non-negative integer');
   if (!isCycle(o.maxCycles) || o.maxCycles < 1) fail('GameState.maxCycles must be >= 1');
-  if (o.cycle > o.maxCycles) fail(`GameState.cycle ${o.cycle} exceeds maxCycles ${o.maxCycles}`);
+  const maxAllowedCycle = o.phase === 'ENDED' ? o.maxCycles + 1 : o.maxCycles;
+  if (o.cycle > maxAllowedCycle) fail(`GameState.cycle ${o.cycle} exceeds maxCycles ${o.maxCycles}`);
   if (typeof o.phaseEndsAt !== 'number' || !Number.isFinite(o.phaseEndsAt)) {
     fail('GameState.phaseEndsAt must be an epoch-ms number');
   }

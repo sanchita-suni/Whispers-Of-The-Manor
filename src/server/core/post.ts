@@ -27,14 +27,20 @@ export const createPost = async () => {
     phaseEndsAt: 0,
   });
 
-  // Three opening comments so the thread is never empty for the first arrival:
-  // the coroner's report, the solicitor's stakes, and one staff testimony.
-  for (const text of seedComments()) {
-    try {
-      await reddit.submitComment({ id: post.id, text, runAs: 'APP' });
-    } catch (error) {
-      console.error(`[manor:${post.id}] seed comment failed:`, error);
-    }
+  // The opening testimony, so the thread is never empty for the first arrival:
+  // the coroner's report, the solicitor's stakes, and one staff statement.
+  //
+  // Posted as ONE comment on purpose. Reddit rate-limits an app account to
+  // roughly one comment every few seconds, so firing three in a row drops two
+  // of them; a single combined comment always lands.
+  try {
+    await reddit.submitComment({
+      id: post.id,
+      text: seedComments().join('\n\n---\n\n'),
+      runAs: 'APP',
+    });
+  } catch (error) {
+    console.error(`[manor:${post.id}] seed comment failed:`, error);
   }
 
   console.log(`[manor:${post.id}] manor opened in r/${subredditName}`);

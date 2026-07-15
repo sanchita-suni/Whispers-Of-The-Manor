@@ -213,50 +213,60 @@ export function generateClue(
     allActionsThisCycle.filter((a) => a.type === 'STRIKE').map((a) => a.trueRoom)
   );
 
+  // Each clue is TRUE and phrased as PHYSICAL EVIDENCE you find — dust, prints,
+  // a cold hearth — never a spoon-fed verdict. None names the Saboteur's
+  // identity or the room they were truly in; you narrow them by combining what
+  // several searches rule out. (That cross-referencing is the whole puzzle, and
+  // the Case Journal is where a player assembles it.)
   const candidates: string[] = [];
 
-  // Template 1 — always available: rooms the saboteur provably did not enter
-  // (at most two of four rooms saw them, so at least two candidates exist).
+  // Rooms the saboteur provably did not enter — at least two always qualify.
   for (const room of ROOMS) {
     if (!sabRooms.has(room)) {
-      candidates.push(`The Saboteur did not enter the ${title(room)} during Cycle ${cycle}.`);
+      candidates.push(
+        `A fine dust lies unbroken across the ${title(room)} threshold — the Saboteur never set foot there in Cycle ${cycle}.`
+      );
     }
   }
-  // Template 2 — the saboteur was not searching.
+  // The saboteur did no searching.
   if (sabActions.length > 0 && sabActions.every((a) => a.type !== 'SEARCH')) {
-    candidates.push(`The Saboteur was not among those searching during Cycle ${cycle}.`);
+    candidates.push(
+      `Drawers and shelves sit undisturbed by any careful hand: the Saboteur searched nothing in Cycle ${cycle}.`
+    );
   }
-  // Template 3 — the saboteur kept no watch.
+  // The saboteur kept no watch.
   if (sabActions.length > 0 && sabActions.every((a) => a.type !== 'WATCH')) {
-    candidates.push(`The Saboteur kept no watch during Cycle ${cycle}.`);
+    candidates.push(
+      `No patient shadow kept vigil tonight — the Saboteur set no watch in Cycle ${cycle}; they were about other business.`
+    );
   }
-  // Template 4 — a room stood empty.
+  // A room stood empty.
   for (const room of ROOMS) {
     if (inRoom(room) === 0) {
-      candidates.push(`The ${title(room)} stood deserted during Cycle ${cycle}.`);
+      candidates.push(`The ${title(room)} lamp guttered out untended — not a soul entered it in Cycle ${cycle}.`);
     }
   }
-  // Template 5 — a room saw no violence.
+  // A room saw no violence.
   for (const room of ROOMS) {
     if (!struckRooms.has(room)) {
-      candidates.push(`No harm came to anyone in the ${title(room)} during Cycle ${cycle}.`);
+      candidates.push(`Not a thing is overturned in the ${title(room)} — no blow was struck there in Cycle ${cycle}.`);
     }
   }
-  // Template 6 — a room held exactly one figure.
+  // A room held exactly one figure.
   for (const room of ROOMS) {
     if (inRoom(room) === 1) {
-      candidates.push(`Only a single figure crossed the ${title(room)} during Cycle ${cycle}.`);
+      candidates.push(`A single set of prints crosses the ${title(room)} floor — just one visitor passed through in Cycle ${cycle}.`);
     }
   }
-  // Template 7 — a room held a small crowd.
+  // A room held a small crowd.
   for (const room of ROOMS) {
     if (inRoom(room) >= 2) {
-      candidates.push(`More than one guest lingered in the ${title(room)} during Cycle ${cycle}.`);
+      candidates.push(`The ${title(room)} rug is scuffed by many feet — more than one gathered there in Cycle ${cycle}.`);
     }
   }
-  // Template 8 — the saboteur was not idle.
+  // The saboteur was not idle.
   if (sabActions.length > 0) {
-    candidates.push(`Whoever the Saboteur may be, they did not sit idle during Cycle ${cycle}.`);
+    candidates.push(`Whatever face the Saboteur wears, they did not sit still in Cycle ${cycle} — they moved with purpose.`);
   }
 
   const index = hashString(`${action.userId}:${cycle}`) % candidates.length;

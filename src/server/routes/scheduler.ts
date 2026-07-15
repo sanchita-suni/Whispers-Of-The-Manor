@@ -17,11 +17,18 @@
 import { context, reddit, scheduler } from '@devvit/web/server';
 import { Hono } from 'hono';
 
-import { npcChooseActions, npcClaimRoom, refillAp, resolveNight, validateAction } from '../../shared/engine';
+import {
+  assignRoles,
+  npcChooseActions,
+  npcClaimRoom,
+  refillAp,
+  resolveNight,
+  validateAction,
+} from '../../shared/engine';
 import { isNpcId } from '../../shared/constants';
 import type { Player, Role } from '../../shared/types';
 import { getCycleMs } from '../core/config';
-import { dawnNarration, ledgerOfLies, reportComment } from '../core/prose';
+import { dawnNarration, ledgerOfLies, npcTestimony } from '../core/prose';
 import {
   acquireLock,
   addNarration,
@@ -33,6 +40,7 @@ import {
   getUserActions,
   getVotes,
   recordAction,
+  resetForNewMatch,
   saveLastMatch,
   setState,
   updatePlayers,
@@ -42,6 +50,9 @@ export const schedulerRoutes = new Hono();
 
 const CYCLE_TICK_JOB = 'cycle-tick';
 
+/** How long the reveal lingers before the post deals a fresh match. */
+const REVEAL_MS = 90_000;
+
 /**
  * NPCs move late, at dawn, after every human has committed: they must never
  * have information a human couldn't. Each living NPC without actions this
@@ -49,9 +60,18 @@ const CYCLE_TICK_JOB = 'cycle-tick';
  * posted by the app account with a clear staff crest so a human never mistakes
  * it for a player.
  */
-async function runNpcTurn(postId: string, cycle: number): Promise<void> {
+/**
+ * Runs every living NPC's night and records their ledger rows, returning the
+ * combined staff testimony as markdown (or '' if none). Nothing is posted here:
+ * the caller folds this text into the single dawn comment, because Reddit
+ * rate-limits the app account to ~1 comment every few seconds and one tick must
+ * emit at most one comment. Ledger rows are written unconditionally, so the
+ * reveal stays complete even if that comment is later dropped.
+ */
+async function runNpcTurn(postId: string, cycle: number): Promise<string> {
   const players = await getAllPlayers(postId);
   const state = await getState(postId);
+  const lines: string[] = [];
 
   for (const npc of players.filter((p) => isNpcId(p.userId) && p.alive)) {
     const existing = await getUserActions(postId, npc.userId, cycle);
@@ -69,23 +89,21 @@ async function runNpcTurn(postId: string, cycle: number): Promise<void> {
     if (!last) continue;
 
     const claimedRoom = npcClaimRoom(last.trueRoom, Math.random);
+    // Living residents this NPC might point a finger at — the human included.
+    const suspects = players
+      .filter((p) => p.alive && p.userId !== npc.userId)
+      .map((p) => p.username);
     try {
-      const comment = await reddit.submitComment({
-        id: postId as `t3_${string}`,
-        text: reportComment({
-          username: npc.username,
-          claimedRoom,
-          cycle,
-          isNpc: true,
-        }),
-        runAs: 'APP', // staff testimony is the manor speaking, never a real account
-      });
-      await addReport(postId, { userId: npc.userId, claimedRoom, commentId: comment.id });
+      await addReport(postId, { userId: npc.userId, claimedRoom, commentId: '' });
+      lines.push(npcTestimony({ userId: npc.userId, username: npc.username, claimedRoom, suspects }));
     } catch (error) {
-      // A failed comment must not block resolution; the night still resolves.
       console.error(`[manor:${postId}] npc report failed for ${npc.userId}:`, error);
     }
   }
+
+  return lines.length > 0
+    ? `\n\n---\n\n**The staff give their accounts:**\n\n${lines.join('\n\n')}`
+    : '';
 }
 
 /** DAWN: resolve the night that just ended. */
@@ -93,7 +111,9 @@ async function resolveDawn(postId: string): Promise<void> {
   const state = await getState(postId);
   if (!(await acquireLock(postId, 'dawn', state.cycle))) return; // double-fire: no-op
 
-  await runNpcTurn(postId, state.cycle);
+  // NPCs move first (recording their ledger rows); their testimony rides along
+  // in the single dawn comment below.
+  const staffTestimony = await runNpcTurn(postId, state.cycle);
 
   const [players, actions, votes] = await Promise.all([
     getAllPlayers(postId),
@@ -119,23 +139,62 @@ async function resolveDawn(postId: string): Promise<void> {
 
   await setState({
     ...result.nextState,
-    phaseEndsAt: ended ? Date.now() : Date.now() + cycleMs,
+    phaseEndsAt: Date.now() + (ended ? REVEAL_MS : cycleMs),
   });
 
+  // ONE comment per tick. On the final dawn it also carries the full Ledger of
+  // Lies, so the reveal never races a separate comment against the rate limit.
+  let dawnText = narration + staffTestimony;
+  if (ended) {
+    dawnText += '\n\n---\n\n' + (await buildEnding(postId, result.players, result.nextState.winner as Role));
+  }
   try {
-    await reddit.submitComment({ id: postId as `t3_${string}`, text: narration, runAs: 'APP' });
+    await reddit.submitComment({ id: postId as `t3_${string}`, text: dawnText, runAs: 'APP' });
   } catch (error) {
     console.error(`[manor:${postId}] dawn comment failed:`, error);
   }
 
   if (ended) {
-    await publishEnding(postId, result.players, result.nextState.winner as Role);
+    // Keep the post alive: after the reveal lingers, deal a fresh match.
+    await scheduler.runJob({
+      name: CYCLE_TICK_JOB,
+      data: { postId, restart: true },
+      runAt: new Date(Date.now() + REVEAL_MS),
+    });
   } else {
     await scheduler.runJob({
       name: CYCLE_TICK_JOB,
       data: { postId },
       runAt: new Date(Date.now() + cycleMs),
     });
+  }
+}
+
+/** Deals a brand-new match on the same post once the reveal has been seen. */
+async function restartMatch(postId: string): Promise<void> {
+  const state = await getState(postId);
+  if (state.phase !== 'ENDED') return; // only a finished game restarts
+
+  const humans = (await getAllPlayers(postId)).filter((p) => !isNpcId(p.userId));
+  if (humans.length === 0) {
+    console.log(`[manor:${postId}] no humans remain; leaving the manor at rest`);
+    return;
+  }
+
+  const dealt = assignRoles(humans);
+  const cycleMs = await getCycleMs();
+  const phaseEndsAt = Date.now() + cycleMs;
+  await resetForNewMatch(postId, dealt, phaseEndsAt, state.maxCycles);
+  await scheduler.runJob({ name: CYCLE_TICK_JOB, data: { postId }, runAt: new Date(phaseEndsAt) });
+
+  try {
+    await reddit.submitComment({
+      id: postId as `t3_${string}`,
+      text: '**The manor stirs anew.** Fresh roles are dealt and the candles relit — a new night falls. Take your places.',
+      runAs: 'APP',
+    });
+  } catch (error) {
+    console.error(`[manor:${postId}] restart comment failed:`, error);
   }
 }
 
@@ -148,8 +207,13 @@ function eliminatedRoomOf(
   return last ? { eliminatedRoom: last.trueRoom } : null;
 }
 
-/** The reveal: full Ledger of Lies as a comment, plus the spectate snapshot. */
-async function publishEnding(postId: string, players: Player[], winner: Role): Promise<void> {
+/**
+ * Builds the reveal text (the full Ledger of Lies) and saves the spectate
+ * snapshot. Returns the markdown to fold into the final dawn comment — it is
+ * NOT posted here, so the ending is a single comment, never two racing the
+ * rate limit.
+ */
+async function buildEnding(postId: string, players: Player[], winner: Role): Promise<string> {
   const ledger = await getReports(postId);
   const usernames: Record<string, string> = {};
   const roles: Record<string, Role> = {};
@@ -158,18 +222,9 @@ async function publishEnding(postId: string, players: Player[], winner: Role): P
     roles[p.userId] = p.role;
   }
 
-  try {
-    await reddit.submitComment({
-      id: postId as `t3_${string}`,
-      text: ledgerOfLies(ledger, usernames),
-      runAs: 'APP',
-    });
-  } catch (error) {
-    console.error(`[manor:${postId}] ledger comment failed:`, error);
-  }
-
   await saveLastMatch({ endedAt: Date.now(), winner, roles, usernames, ledger });
   console.log(`[manor:${postId}] game ended; winner=${winner}; ledger rows=${ledger.length}`);
+  return ledgerOfLies(ledger, usernames);
 }
 
 /** DUSK: reopen the acting window. */
@@ -198,16 +253,21 @@ async function fallDusk(postId: string): Promise<void> {
 
 schedulerRoutes.post('/cycle-tick', async (c) => {
   try {
-    const body = await c.req.json<{ data?: { postId?: string } }>().catch(() => ({}) as never);
+    const body = await c.req
+      .json<{ data?: { postId?: string; restart?: boolean } }>()
+      .catch(() => ({}) as never);
     const postId = body?.data?.postId ?? context.postId;
     if (!postId) throw new Error('cycle-tick without a postId');
 
     const state = await getState(postId);
-    console.log(`[manor:${postId}] tick phase=${state.phase} cycle=${state.cycle}`);
+    console.log(
+      `[manor:${postId}] tick phase=${state.phase} cycle=${state.cycle}${body?.data?.restart ? ' (restart)' : ''}`
+    );
 
-    if (state.phase === 'NIGHT') await resolveDawn(postId);
+    if (body?.data?.restart) await restartMatch(postId);
+    else if (state.phase === 'NIGHT') await resolveDawn(postId);
     else if (state.phase === 'DAY') await fallDusk(postId);
-    // LOBBY: nothing to advance; ENDED: the clock has stopped.
+    // LOBBY: nothing to advance; ENDED (without restart): the clock has stopped.
 
     return c.json({ status: 'ok' }, 200);
   } catch (error) {

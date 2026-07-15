@@ -55,6 +55,7 @@ export const game = new Hono();
 
 /** The scheduler task name; must match the key in devvit.json `scheduler.tasks`. */
 export const CYCLE_TICK_JOB = 'cycle-tick';
+const RESTART_REARM_GRACE_MS = 30_000;
 
 function requireAuth(): { postId: string; userId: string; username: string } {
   const { postId, userId, username } = context;
@@ -119,9 +120,13 @@ async function viewFor(postId: string, viewerId: string | null): Promise<Redacte
  */
 async function rearmIfOverdue(postId: string): Promise<void> {
   const state = await getState(postId);
-  if (state.phase === 'ENDED' || state.phase === 'LOBBY') return;
-  if (Date.now() > state.phaseEndsAt + 30_000) {
-    await scheduler.runJob({ name: CYCLE_TICK_JOB, data: { postId }, runAt: new Date() });
+  if (state.phase === 'LOBBY') return;
+  if (Date.now() > state.phaseEndsAt + RESTART_REARM_GRACE_MS) {
+    await scheduler.runJob({
+      name: CYCLE_TICK_JOB,
+      data: state.phase === 'ENDED' ? { postId, restart: true } : { postId },
+      runAt: new Date(),
+    });
   }
 }
 

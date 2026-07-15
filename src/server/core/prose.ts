@@ -95,6 +95,61 @@ export function reportComment(options: {
 }
 
 /**
+ * Characterful NPC testimony for the dawn comment. Each staff member has a
+ * voice — an alibi in their own words, and sometimes a suspicion cast at
+ * another resident (including the human player). This is what makes a solo
+ * game's thread read like a room full of suspects rather than a form: the
+ * staff hedge, deflect, and point fingers, and the Ledger later shows which of
+ * them lied. The claim itself still comes from `claimedRoom`, so a lying NPC
+ * lies here in full voice.
+ */
+const NPC_VOICE: Record<
+  string,
+  { alibi: (room: string) => string; accuse: (who: string) => string }
+> = {
+  npc_ashgrove: {
+    alibi: (r) => `I kept to the ${r}, at my duties, as any respectable house demands.`,
+    accuse: (w) => `And I shall say it plainly: ${w} has the look of one with something to bury.`,
+  },
+  npc_bartholomew: {
+    alibi: (r) => `I attended the ${r} the whole night through, and I keep my own counsel.`,
+    accuse: (w) => `Though were I pressed, I would not care to vouch for ${w}.`,
+  },
+  npc_cook: {
+    alibi: (r) => `The ${r}, where else? A cook cooks. Ask someone who wasn't where they ought.`,
+    accuse: (w) => `But ${w} came through smelling of the cold outdoors. Make of that what you will.`,
+  },
+  npc_gardener: {
+    alibi: (r) => `The ${r}. Quiet enough, for once.`,
+    accuse: (w) => `I'd keep an eye on ${w}, mind. The hedges hear everything.`,
+  },
+};
+
+const DEFAULT_VOICE = {
+  alibi: (r: string) => `I was in the ${r}, and nowhere else.`,
+  accuse: (w: string) => `Ask ${w} where they truly were.`,
+};
+
+export function npcTestimony(options: {
+  userId: string;
+  username: string;
+  claimedRoom: Room;
+  suspects: readonly string[];
+  rng?: () => number;
+}): string {
+  const { userId, username, claimedRoom, suspects } = options;
+  const rng = options.rng ?? Math.random;
+  const voice = NPC_VOICE[userId] ?? DEFAULT_VOICE;
+
+  let line = voice.alibi(roomName(claimedRoom));
+  if (suspects.length > 0 && rng() < 0.55) {
+    const who = suspects[Math.floor(rng() * suspects.length)]!;
+    line += ` ${voice.accuse(who)}`;
+  }
+  return `⚜️ **${username}:** "${line}"`;
+}
+
+/**
  * The reveal: every Report ever filed, rendered as a markdown table with each
  * row stamped TRUTH or LIE. Posted as the final comment when the game ends.
  */
